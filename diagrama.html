@@ -1,0 +1,273 @@
+# Creating a self-contained interactive HTML diagram for "Timonel" and saving it to /mnt/data
+html = r'''
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Diagrama: Arquitectura de Información — Timonel</title>
+<style>
+  :root{--bg:#f8fafc;--card:#fff;--muted:#64748b;--accent:#2563eb;--stroke:#cbd5e1}
+  body{font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; margin:0; background:var(--bg); color:#0f172a}
+  .app{padding:20px; max-width:1200px; margin:0 auto}
+  header{display:flex; justify-content:space-between; align-items:center; margin-bottom:12px}
+  h1{font-size:18px; margin:0}
+  p.lead{margin:4px 0 0 0; color:var(--muted); font-size:13px}
+  .panel{display:flex; gap:16px}
+  .canvas{flex:1; background:var(--card); border:1px solid var(--stroke); border-radius:10px; padding:12px; overflow:auto}
+  aside{width:260px; background:var(--card); border:1px solid var(--stroke); border-radius:10px; padding:12px}
+  .controls{display:flex; gap:8px}
+  button{background:#fff; border:1px solid var(--stroke); padding:6px 10px; border-radius:8px; cursor:pointer}
+  svg{display:block}
+  .node-rect{rx:10; ry:10; stroke:var(--stroke); fill:#fff}
+  .node-rect.expanded{fill:#eef2ff}
+  .node-text{font-size:13px; fill:#0f172a}
+  .node-sub{font-size:11px; fill:#475569}
+  .badge{font-size:12px; padding:6px 8px; border-radius:999px; border:1px solid var(--stroke); background:#fff}
+  .legend li{margin-bottom:8px; font-size:13px}
+  .small{font-size:12px; color:var(--muted)}
+  .note{font-size:12px; color:#475569}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>Diagrama: Arquitectura de Información — Timonel</h1>
+      <p class="lead">Interactúa con los nodos: haz clic para expandir o contraer. Usa Export PNG para descargar la imagen.</p>
+    </div>
+    <div class="controls">
+      <button id="expandAll">Expandir todo</button>
+      <button id="collapseAll">Contraer todo</button>
+      <button id="exportPng">Exportar PNG</button>
+    </div>
+  </header>
+
+  <div class="panel">
+    <div class="canvas" id="canvasContainer">
+      <svg id="svg" width="1000" height="600"></svg>
+    </div>
+
+    <aside>
+      <div style="margin-bottom:8px"><strong>Leyenda & Acciones</strong></div>
+      <ul class="legend">
+        <li>• Haz clic en un cuadro para expandir / contraer.</li>
+        <li>• Usa <span class="badge">Expandir todo</span> o <span class="badge">Contraer todo</span>.</li>
+        <li class="small">Nodos principales: Académico, Financiero, Servicios, Perfil, Ayuda.</li>
+      </ul>
+
+      <div style="margin-top:12px">
+        <div style="font-weight:600; font-size:13px; margin-bottom:6px">Sugerencias</div>
+        <ol style="margin:0; padding-left:18px" class="small">
+          <li>Centralizar la inscripción (Gestión de clases).</li>
+          <li>Simplificar rutas y evitar duplicidades.</li>
+          <li>Mejorar contraste y tipografía (mín. 16px).</li>
+        </ol>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function(){
+  const data = {
+    id: "root", title: "Timonel (Oracle PeopleSoft)", children: [
+      { id: "inicio", title: "Inicio", children: [
+        { id: "accesos_rapidos", title: "Accesos rápidos\\n(Notas, Inscripción, Finanzas)" }
+      ]},
+      { id: "academico", title: "Académico", children: [
+        { id: "progreso", title: "Progreso académico" },
+        { id: "plan", title: "Plan de estudios" },
+        { id: "notas", title: "Notas y calificaciones" },
+        { id: "horario", title: "Horario de clases" },
+        { id: "gestion_clases", title: "Gestión de clases\\n(Inscribir / Bajar / Cambiar)" }
+      ]},
+      { id: "financiero", title: "Financiero", children: [
+        { id: "estado_cuenta", title: "Estado de cuenta" },
+        { id: "pagos", title: "Pagos y recibos" },
+        { id: "historial", title: "Historial de pagos" }
+      ]},
+      { id: "servicios", title: "Servicios", children: [
+        { id: "certificados", title: "Certificados" },
+        { id: "solicitudes", title: "Solicitudes administrativas" },
+        { id: "pqrs", title: "PQRS / Citas" }
+      ]},
+      { id: "perfil", title: "Perfil", children: [
+        { id: "datos", title: "Datos personales" },
+        { id: "config", title: "Configuración (idioma, contraseña)" }
+      ]},
+      { id: "ayuda", title: "Ayuda", children: [
+        { id: "guia", title: "Guía de uso / Tutorial" },
+        { id: "faq", title: "Preguntas frecuentes" },
+        { id: "soporte", title: "Chat / Ticket soporte" }
+      ]}
+    ]
+  };
+
+  let expanded = new Set(["root", ...data.children.map(c=>c.id)]);
+  const svg = document.getElementById('svg');
+
+  function collectLevels(node, level=0, levels=[]){
+    if(!levels[level]) levels[level]=[];
+    levels[level].push(node);
+    if(expanded.has(node.id) && node.children){
+      node.children.forEach(c=>collectLevels(c, level+1, levels));
+    }
+    return levels;
+  }
+
+  function render(){
+    const levels = collectLevels(data);
+    // sizing
+    const nodeW = 220, nodeH = 64, gapX = 20, gapY=120, padding=20;
+    const maxCols = Math.max(...levels.map(l=>l.length));
+    const svgW = Math.max(1000, maxCols*(nodeW+gapX) + padding*2);
+    const svgH = Math.max(600, levels.length*(nodeH+gapY) + padding*2);
+    svg.setAttribute('width', svgW);
+    svg.setAttribute('height', svgH);
+    svg.innerHTML='';
+
+    // compute positions
+    const nodesPos = [];
+    levels.forEach((lv, li)=>{
+      const totalW = lv.length*nodeW + (lv.length-1)*gapX;
+      const startX = padding + Math.max(0, (maxCols*nodeW - totalW)/2);
+      lv.forEach((n, idx)=>{
+        const x = startX + idx*(nodeW+gapX);
+        const y = padding + li*(nodeH+gapY);
+        nodesPos.push({id:n.id, node:n, x,y, w:nodeW, h:nodeH});
+      });
+    });
+
+    // draw links
+    function findPos(id){ return nodesPos.find(n=>n.id===id); }
+    const links = [];
+    function linkWalk(node){
+      if(!expanded.has(node.id) || !node.children) return;
+      node.children.forEach(c=>{
+        const p=findPos(node.id), q=findPos(c.id);
+        if(p && q) links.push({from:p, to:q});
+        linkWalk(c);
+      });
+    }
+    linkWalk(data);
+
+    // defs arrow
+    const defs = createEl('defs');
+    const marker = createEl('marker', {id:'arrow', viewBox:'0 0 10 10', refX:8, refY:5, markerWidth:6, markerHeight:6, orient:'auto-start-reverse'});
+    const pathm = createEl('path', {d:'M 0 0 L 10 5 L 0 10 z', fill:'#94a3b8'});
+    marker.appendChild(pathm); defs.appendChild(marker);
+    svg.appendChild(defs);
+
+    links.forEach((l)=>{
+      const x1 = l.from.x + l.from.w/2;
+      const y1 = l.from.y + l.from.h;
+      const x2 = l.to.x + l.to.w/2;
+      const y2 = l.to.y;
+      const midY = (y1+y2)/2;
+      const path = createEl('path', {d:`M ${x1} ${y1} C ${x1} ${midY} ${x2} ${midY} ${x2} ${y2}`, stroke:'#94a3b8', 'stroke-width':2, fill:'none', 'marker-end':'url(#arrow)'});
+      svg.appendChild(path);
+    });
+
+    // draw nodes
+    nodesPos.forEach(n=>{
+      const g = createEl('g', {transform:`translate(${n.x}, ${n.y})`, class:'node', 'data-id':n.id});
+      // rect
+      const rect = createEl('rect', {x:0,y:0,width:n.w,height:n.h, rx:12, ry:12, class:'node-rect'});
+      if(expanded.has(n.id)) rect.setAttribute('class','node-rect expanded');
+      rect.setAttribute('stroke','#cbd5e1');
+      rect.setAttribute('fill', expanded.has(n.id)?'#eef2ff':'#ffffff');
+      g.appendChild(rect);
+
+      // text
+      const lines = (n.node.title||'').split('\\n');
+      const title = createEl('text', {x:12, y:22, class:'node-text'});
+      title.textContent = lines[0];
+      g.appendChild(title);
+      if(lines.length>1){
+        const sub = createEl('text', {x:12, y:40, class:'node-sub'});
+        sub.textContent = lines.slice(1).join(' ');
+        g.appendChild(sub);
+      }
+
+      // badge circle
+      const c = createEl('circle', {cx:n.w-16, cy:16, r:10, fill: expanded.has(n.id)?'#2563eb':'#e2e8f0'});
+      g.appendChild(c);
+      const t = createEl('text', {x:n.w-16, y:20, 'text-anchor':'middle', 'font-size':12, fill: expanded.has(n.id)?'#fff':'#334155'});
+      t.textContent = expanded.has(n.id)?'-':'+';
+      g.appendChild(t);
+
+      // click
+      g.style.cursor='pointer';
+      g.addEventListener('click', (ev)=>{ ev.stopPropagation(); toggle(n.id); });
+
+      svg.appendChild(g);
+    });
+  }
+
+  function createEl(tag, attrs={}){
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for(const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  function toggle(id){
+    if(expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+    render();
+  }
+
+  function expandAll(){
+    expanded = new Set();
+    (function walk(n){ expanded.add(n.id); if(n.children) n.children.forEach(walk); })(data);
+    render();
+  }
+  function collapseAll(){
+    expanded = new Set(['root']);
+    render();
+  }
+
+  document.getElementById('expandAll').addEventListener('click', expandAll);
+  document.getElementById('collapseAll').addEventListener('click', collapseAll);
+
+  // Export SVG -> PNG
+  function exportPng(){
+    const svgEl = document.getElementById('svg');
+    const serializer = new XMLSerializer();
+    const source = serializer.serializeToString(svgEl);
+    const blob = new Blob([source], {type:'image/svg+xml;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = function(){
+      const canvas = document.createElement('canvas');
+      canvas.width = svgEl.width.baseVal.value;
+      canvas.height = svgEl.height.baseVal.value;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img,0,0);
+      URL.revokeObjectURL(url);
+      const link = document.createElement('a');
+      link.download = 'diagrama_timonel.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    };
+    img.src = url;
+  }
+  document.getElementById('exportPng').addEventListener('click', exportPng);
+
+  // initial render
+  render();
+
+  // close canvas click to collapse non-root? not necessary
+})();
+</script>
+</body>
+</html>
+'''
+
+path = '/mnt/data/timonel_diagram.html'
+with open(path, 'w', encoding='utf-8') as f:
+    f.write(html)
+
+print(f"Saved HTML to {path}")
+
